@@ -1,10 +1,17 @@
 # tcat's AIO
 
-## v1.0.0-rc.3
+## v1.0.0-rc.4
 
 Release candidate for GTA VI Story 1.0.2.1 with VISE 0.6. No other mod or extra download is needed.
 
-### Entrance changes since RC2
+### Native doors since RC3
+
+- Eight owned entrances now request a temporary change to the specific lock, bar or stuck state blocking each panel. The game controls door motion and walking. The script releases its requests on departure. Only the measured front panels receive bar or stuck requests. No general door unlock or change to other properties is included.
+- At Star Island and Leaf Links the script restores the lock first so the panels have time to close before the stuck state returns. The previous assisted crossing remains available if a supported panel stays shut. A locked side door or wall is never an alternate route.
+- Entrance GPS points at Belville and Hamlet now line up with the opening. Approach the center of the opening. A diagonal approach can catch on a door frame, especially at Belville and Hamlet. The two Southside panels open to different angles. Do not expect every panel to move the same distance.
+- Back up story saves and VISE data together. Purchases affect story funds. This update retains existing ownership and parking data.
+
+### Entrance changes included from RC3
 
 - At eight owned front entrances, walk straight toward the doorway to enter or leave. Doors that open normally still use game movement. For a blocked panel, the mod can move you across a short, checked gap. You may notice a step in position while the panel stays closed. Use Key remains available.
 - At Capri and the other measured crossings, the mod requests collision data on approach. One press of Use Key allows up to 2.4 seconds for missing landing data. Moving away cancels the request. If it times out, wait for the area to load and try again.
@@ -33,7 +40,7 @@ Back up story saves and VISE data together. Purchases affect story funds. During
 
 - A building listing does not guarantee every interior is accessible. The Pegassi elevator remains experimental. At 10th Ave, particular camera angles have caused intermittent frame drops.
 - County travel pay and business costs are still being tuned. Long-distance traffic and real pickup times need more samples.
-- Automated live tests checked entry and exit at the eight measured entrances and Hamlet on an isolated Windows VODKA session. They used simulated input, temporary ownership where needed and interior IDs. Visual transitions and secondary doors still need player feedback. RC2 covered 13 entrances, parking and two restarts. Offline clean installation, upgrade and missing-artwork tests passed. Other builds and compatibility layers are unverified.
+- Automated live tests on an isolated Windows VODKA session verified walking in and out of all eight previously blocked entrances without the assisted crossing. They used simulated input, temporary ownership where needed and interior IDs. Visual transitions and secondary doors still need player feedback. RC2 covered 13 entrances, parking and two restarts. Offline clean installation, upgrade and missing-artwork tests passed. Other builds and compatibility layers are unverified.
 
 ### Reporting problems
 

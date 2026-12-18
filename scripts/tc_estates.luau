@@ -1,6 +1,6 @@
 -- tcat's AIO Properties + Motors + Work | VISE 0.6 | Story 1.0.2.1
 -- Open from the in-game phone. No global keyboard or controller shortcuts.
--- One ledger per VISE installation. BuckMe bank for new orders. Temporary owner lock requests only. Wardrobe can equip saved looks. No forced story saves.
+-- One ledger per VISE installation. BuckMe bank for new orders. Temporary owner door requests only. Wardrobe can equip saved looks. No forced story saves.
 local Nav=require("world_nav")
 local Phone=require("phone_app")
 local Veh=require("vehicle_helpers")
@@ -51,7 +51,12 @@ end
 sites[17].sign={"Driveway",537.49,2288.22,4.26}
 table.insert(sites[17].doors,{"0x12157e7c51ad399b",537.49,2287.1,4.26})
 table.insert(sites[17].doors,{"0xf0151182d851f5fd",537.49,2287.1,4.26})
--- Hamlet's inside edge extends to the old short waypoint. Route past it.
+-- Keep the deed centers and parking limits stable. Aim the approach at the
+-- open part of each doorway. Hamlet's assisted exit goes farther onto the porch.
+sites[18].approach={"Front entrance",-1444.1,2986.9,15.1}
+sites[21].approach={"Front entrance",-2668.8,-3226.8,7.0}
+sites[18].sign=sites[18].approach
+sites[21].sign=sites[21].approach
 sites[21].porch={"Porch",-2668.13,-3224.27,6.65}
 local classes,catalog,byName={},{},{}
 for _,c in ipairs(cars) do
@@ -347,7 +352,7 @@ local function route(i)
     local b=homes[i]
     local ok
     if b and b[1] then ok=Nav.set_waypoint(b[1],b[2],b[3])
-    else local dest=s.porch or s;ok=Nav.set_waypoint(dest[2],dest[3],dest[4]) end
+    else local dest=s.approach or s.porch or s;ok=Nav.set_waypoint(dest[2],dest[3],dest[4]) end
     say(ok and ("GPS: "..s[1]) or "GPS unavailable")
 end
 local function service(i)
@@ -1888,15 +1893,14 @@ local function target(x,y,z)
     return House.target(x,y,z)
 end
 -- Resolve the living object first. Never treat a listing key as a runtime handle.
--- Per-interaction owner key. Only request the lock bit (OBJECT script layer 8).
--- Release that bit alone; never reset all flags or change the base lock state.
+-- Temporary owner requests. Only measured front panels qualify for more than a lock request.
 local keys={}
 local lastDoor,retryDoor=nil,0
 local function releaseKey(id)
     local d=keys[id]
     if not d then return end
-    if d.override then
-        if not pcall(N.call,"OBJECT::_REQUEST_SET_DOOR_FLAGS","u64,b,i32,i32,i32->",id,true,0,0,1) then
+    if d.mask~=0 then
+        if not pcall(N.call,"OBJECT::_REQUEST_SET_DOOR_FLAGS","u64,b,i32,i32,i32->",id,true,0,0,d.mask) then
             if not d.warned then vise.log("TC Key | release pending "..id);d.warned=true end
             return
         end
@@ -1904,17 +1908,39 @@ local function releaseKey(id)
     end
     keys[id]=nil
 end
+-- Reapplying a stuck state to an open leaf can pin it open. Restore the
+-- original lock first and let game physics pull the leaf closed. Never
+-- defer the lock, force a panel transform or hold a request indefinitely.
+function Threshold.depart(id,d)
+    if not d.closing and bit32.band(d.mask,2097153)==2097153 then
+        local r=native("OBJECT::_GET_DOOR_OPEN_RATIO","u64->f32",id)
+        if finite(r) and math.abs(r)>.04
+            and pcall(N.call,"OBJECT::_REQUEST_SET_DOOR_FLAGS","u64,b,i32,i32,i32->",id,true,0,0,1) then
+            d.mask-=1
+            d.closing=d.age+1.8
+        end
+    end
+    if d.closing and d.age<d.closing and native("OBJECT::_IS_LOCKED_DOOR","u64->b",id)==true then
+        local r=native("OBJECT::_GET_DOOR_OPEN_RATIO","u64->f32",id)
+        if finite(r) and math.abs(r)>.04 then return end
+    end
+    releaseKey(id)
+end
+
 local function updateKeys(dt)
     for id,d in pairs(keys) do
         d.age+=dt;d.scan-=dt
         if d.scan>0 then continue end
         d.scan=0.25
         local ok,x,y,z=Nav.player_coords()
-        if not ok or not homes[d.site] or distance(x,y,z,d.anchor)>5
+        if not ok
+            or (d.mask>1 and (vise.storage.get(storageKey)~=saved or native("PLAYER::GET_PLAYER_WANTED_LEVEL","h->i32",d.ped)~=0))
             or native("VISE::_IS_MISSION_ACTIVE","->b")~=false or Veh.current_vehicle()
             or Helpers.player_ped()~=d.ped or native("STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS","->b")~=false
             or native("ANIMSCENE::_IS_CUTSCENE_PLAYING","->b")~=false then
             releaseKey(id)
+        elseif d.closing or not homes[d.site] or distance(x,y,z,d.anchor)>5 then
+            Threshold.depart(id,d)
         elseif not d.reported and d.age>=1 then
             d.reported=true
             local ratio=native("OBJECT::_GET_DOOR_OPEN_RATIO","u64->f32",id)
@@ -1925,23 +1951,43 @@ local function updateKeys(dt)
         end
     end
 end
-local function ownerSwing(site,anchor,id)
+-- Observed on Story 1.0.2.1. A request belongs to this script. Relinquish
+-- only the bits we borrowed, including after a partial or rejected request.
+local function ownerSwing(site,anchor,id,barred)
     id=id:lower()
+    local ped=Helpers.player_ped()
+    local measured=Threshold.measured(site,id)
     local locked=native("OBJECT::_IS_LOCKED_DOOR","u64->b",id)
     check(type(locked)=="boolean","Door state unavailable")
-    local entry={site=site,anchor=anchor,ped=Helpers.player_ped(),age=0,scan=0.25,
+    local stuck=measured and native("OBJECT::_IS_STUCK_DOOR","u64->b",id)
+    if barred then check(measured and type(stuck)=="boolean","Barred door") end
+    if measured then check(native("PLAYER::GET_PLAYER_WANTED_LEVEL","h->i32",ped)==0,"Wait for free roam") end
+    local entry={site=site,anchor=anchor,ped=ped,age=0,scan=0.25,
         before=native("OBJECT::_GET_DOOR_OPEN_RATIO","u64->f32",id),
-        override=keys[id] and keys[id].override or false}
+        mask=keys[id] and keys[id].mask or 0}
     keys[id]=entry
-    if locked then
-        entry.override=true
-        local sent=pcall(N.call,"OBJECT::_REQUEST_SET_DOOR_FLAGS","u64,b,i32,i32,i32->",id,true,1,0,0)
-        local after=native("OBJECT::_IS_LOCKED_DOOR","u64->b",id)
-        vise.log("TC Key | "..sites[site][1].." "..id.." request="..tostring(sent).." locked=true -> "..tostring(after))
-        if not sent or after~=false then
-            releaseKey(id)
-            error("Door did not unlock",0)
+    local function request(mask)
+        entry.mask=bit32.bor(entry.mask,mask)
+        return pcall(N.call,"OBJECT::_REQUEST_SET_DOOR_FLAGS","u64,b,i32,i32,i32->",id,true,entry.mask,0,0)
+    end
+    local LOCK,BAR,STUCK=1,1024,2097152
+    local want=(locked and LOCK or 0)+(barred and BAR or 0)+(stuck and STUCK or 0)
+    -- On a fresh visit the cabin's two leaves can stream in unbarred,
+    -- then gain a bar after the first swing. Hold only for this visit.
+    if site==22 and measured and type(stuck)=="boolean" then want=bit32.bor(want,BAR) end
+    if want~=0 then
+        local sent=request(want)
+        -- A stuck leaf can reveal an additional bar only after the first request.
+        if sent and stuck and not barred and native("OBJECT::_IS_BARRED_DOOR","u64->b",id)==true then
+            sent=request(BAR)
         end
+        if not sent or native("OBJECT::_IS_LOCKED_DOOR","u64->b",id)~=false
+            or (measured and native("OBJECT::_IS_BARRED_DOOR","u64->b",id)~=false)
+            or (stuck and native("OBJECT::_IS_STUCK_DOOR","u64->b",id)~=false) then
+            releaseKey(id)
+            error((barred or stuck) and "Barred door" or "Door did not unlock",0)
+        end
+        vise.log("TC Key | "..sites[site][1].." "..id.." owner mask="..entry.mask)
     end
     if finite(entry.before) and math.abs(entry.before)>0.30 then return end
     if not pcall(N.call,"OBJECT::_START_DOOR_SWING_AWAY_FROM_PLAYER","u64,f32,b->",id,1.0,false) then
@@ -1977,8 +2023,7 @@ local function openDoor(site,anchor,inspect)
                     local barred=native("OBJECT::_IS_BARRED_DOOR","u64->b",id)
                     check(type(barred)=="boolean","Door state unavailable")
                     if inspect then return end
-                    check(not barred,"Barred door")
-                    ownerSwing(site,anchor,id)
+                    ownerSwing(site,anchor,id,barred)
                     return
                 end
             end
@@ -2012,7 +2057,7 @@ local function openPair(i,d,x,y,z)
     end
 end
 -- Only measured ground-floor thresholds qualify for the optional owner crossing.
--- The barred state and the original lock are never removed by the crossing.
+-- The crossing itself does not change door flags.
 do
     -- center, inward normal, outside and inside offsets, accepted live IDs
     local entries={
@@ -2025,6 +2070,10 @@ do
         [24]={-2583.59,4245.52,.866,-.5,-.95,1.30,"0x08134dac18100bbc"},
         [25]={-1874.375,-2073.785,.80,.60,-1.30,.95,"0x88ad393149ae2622","0x987c336badc8f29f"}
     }
+    function Threshold.measured(i,id)
+        local a=entries[i]
+        return a~=nil and (id==a[7] or id==a[8])
+    end
     local blocked,trip
     function Threshold.failed(d,reason)
         blocked=reason=="Barred door" and d or nil
@@ -2672,7 +2721,7 @@ sitePage=function(i)
     local s=sites[i]
     local free=ledger(homes,garage)
     local opts={{s[1],nil,kind(i)},{s.permit and "Route to lot" or "Route to entrance",function()
-        local dest=s.porch or s;check(Nav.set_waypoint(dest[2],dest[3],dest[4]),"GPS unavailable")
+        local dest=s.approach or s.porch or s;check(Nav.set_waypoint(dest[2],dest[3],dest[4]),"GPS unavailable")
         say("GPS: "..s[1])
     end,s.permit and "Mark one clear bay within 25 m" or s[6].." parking spaces"}}
     if s.permit then
@@ -3591,4 +3640,4 @@ vise.on_unload(function(reason)
         if t.id then pcall(phone.app_remove,t.id) end
     end
 end)
-vise.log("TC Phone | tcat's AIO 1.0.0-rc.3 | "..#cars.." cars | "..#sites.." sites")
+vise.log("TC Phone | tcat's AIO 1.0.0-rc.4 | "..#cars.." cars | "..#sites.." sites")
