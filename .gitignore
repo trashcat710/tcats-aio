@@ -1,0 +1,15 @@
+*
+!.gitignore
+!.gitattributes
+!README.md
+!CHANGELOG.md
+!SHA256SUMS.txt
+!scripts/
+!scripts/tc_estates.luau
+!scripts/tc_brand.png
+!scripts/tc_catalog_art.png
+!scripts/tc_folder.png
+!scripts/tc_work.png
+!scripts/lib/
+!scripts/lib/tc_work.luau
+!scripts/lib/tc_showroom.luau

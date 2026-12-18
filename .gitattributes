@@ -1,0 +1,3 @@
+# Preserve verified release bytes on Windows, including line endings.
+* -text
+*.png binary
