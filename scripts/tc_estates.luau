@@ -1,6 +1,7 @@
 -- tcat's AIO Properties + Motors + Work | VISE 0.6 | Story 1.0.2.1
 -- Open from the in-game phone. No global keyboard or controller shortcuts.
 -- One ledger per VISE installation. BuckMe bank for new orders. Temporary owner door requests only. Wardrobe can equip saved looks. No forced story saves.
+local phoneName="Leonida Local"
 local Nav=require("world_nav")
 local Phone=require("phone_app")
 local Veh=require("vehicle_helpers")
@@ -71,7 +72,7 @@ local function native(...)
 end
 local function say(s)
     vise.log("TC Estate | "..s)
-    pcall(UI.hint,"tcat's AIO",s,4)
+    pcall(UI.hint,phoneName,s,4)
 end
 local function check(ok,msg)
     if not ok then error(msg,0) end
@@ -2364,7 +2365,7 @@ local tiles={}
 local current,active,rows=nil,nil,nil
 local history={}
 local pendingOpen,phoneVisible
-local Store={hub=tile("work","tcat's AIO",{1,1,1,1},{.08,.11,.19,1}),ryde=tile("ryde","RydeMe",{1,1,1,1},{.29,.12,.53,1})}
+local Store={hub=tile("work",phoneName,{1,1,1,1},{.08,.11,.19,1}),ryde=tile("ryde","RydeMe",{1,1,1,1},{.29,.12,.53,1})}
 tiles[1]=Store.hub
 local function nowMs() return vise.stats and vise.stats().uptime_ms or nil end
 local function close()
@@ -3124,7 +3125,7 @@ do
     end
     -- Load separately while the game registers the icons, before first selection.
     function Store.prepare()
-        if folder==nil then folder=D.picture("tc_folder.png","tcat_aio_100") or false
+        if folder==nil then folder=D.picture("tc_folder.png","leonida_local_105") or false
         elseif marks==nil then marks=D.picture("tc_brand.png","tc_brand51") or false
         elseif photos==nil then photos=catalogArt() end
     end
@@ -3640,4 +3641,4 @@ vise.on_unload(function(reason)
         if t.id then pcall(phone.app_remove,t.id) end
     end
 end)
-vise.log("TC Phone | tcat's AIO 1.0.0-rc.4 | "..#cars.." cars | "..#sites.." sites")
+vise.log("TC Phone | "..phoneName.." 1.0.0-rc.5 | "..#cars.." cars | "..#sites.." sites")

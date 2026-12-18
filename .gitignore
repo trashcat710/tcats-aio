@@ -13,3 +13,10 @@
 !scripts/lib/
 !scripts/lib/tc_work.luau
 !scripts/lib/tc_showroom.luau
+
+!.github/
+!.github/README.md
+!.github/previews/
+!.github/previews/folder.png
+!.github/previews/apps.png
+!.github/previews/listings.png

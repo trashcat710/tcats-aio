@@ -1,4 +1,4 @@
-# tcat's AIO 1.0.0-rc.4
+# tcat's AIO 1.0.0-rc.5
 
 An unofficial GTA VI single-player phone expansion. Six apps cover homes, cars, jobs, rides, shops and personal finances. This is a release candidate for testing. VISE is the only mod runtime required. No other mods or data downloads are needed. Purchases spend actual story-mode funds. Start with a separate manual save.
 
@@ -11,7 +11,7 @@ Use GTA VI Story 1.0.2.1 with VISE 0.6, Luau, phone support and the standard VIS
 1. Close the game and launcher. Back up the active game saves and the entire VISE scripts directory, including its hidden .data folder. Keep these backups together.
 2. Extract the ZIP. Find the existing scripts folder beside vise.ini. Copy the contents of this release's scripts folder into that folder. Merge the lib folder. Do not nest scripts inside scripts or replace your entire library.
 3. Leave the tc_ filenames unchanged. They preserve the VISE script and storage identities. Do not load two copies. If upgrading, keep your existing optional tc_catalog.png, lib/tc_photos.luau and tc_photos folder together. Fresh installs show original category illustrations.
-4. Start in free roam, open the phone and find the miniature folder named tcat's AIO. If missing, check vise.log for the tcat's AIO 1.0.0-rc.4 registration and verify the seven files against SHA256SUMS.txt. The game phone needs a free app slot.
+4. Start in free roam, open the phone and find the miniature folder named **Leonida Local**. If missing, check vise.log for the Leonida Local 1.0.0-rc.5 registration and verify the seven files against SHA256SUMS.txt. The game phone needs a free app slot.
 
 ## Using the apps
 

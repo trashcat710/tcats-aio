@@ -1,5 +1,13 @@
 # tcat's AIO
 
+## v1.0.0-rc.5
+
+The phone folder, launcher label and notifications now say **Leonida Local**. The repository and release archives retain the name **tcat's AIO**. The new artwork is included. Copy both the script and the texture when upgrading.
+
+The six apps, RC4 door behavior, ownership records, vehicle reservations and storage keys are unchanged. Back up your game saves and VISE scripts, including the hidden .data folder, before installing. Purchases spend story funds.
+
+The updated phone passed offline checks with and without optional artwork. See the RC4 notes below for the live entrance tests and known limitations.
+
 ## v1.0.0-rc.4
 
 Release candidate for GTA VI Story 1.0.2.1 with VISE 0.6. No other mod or extra download is needed.
