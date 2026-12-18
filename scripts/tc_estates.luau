@@ -51,6 +51,8 @@ end
 sites[17].sign={"Driveway",537.49,2288.22,4.26}
 table.insert(sites[17].doors,{"0x12157e7c51ad399b",537.49,2287.1,4.26})
 table.insert(sites[17].doors,{"0xf0151182d851f5fd",537.49,2287.1,4.26})
+-- Hamlet's inside edge extends to the old short waypoint. Route past it.
+sites[21].porch={"Porch",-2668.13,-3224.27,6.65}
 local classes,catalog,byName={},{},{}
 for _,c in ipairs(cars) do
     if not catalog[c[3]] then table.insert(classes,c[3]);catalog[c[3]]={} end
@@ -345,7 +347,7 @@ local function route(i)
     local b=homes[i]
     local ok
     if b and b[1] then ok=Nav.set_waypoint(b[1],b[2],b[3])
-    else ok=Nav.set_waypoint(s[2],s[3],s[4]) end
+    else local dest=s.porch or s;ok=Nav.set_waypoint(dest[2],dest[3],dest[4]) end
     say(ok and ("GPS: "..s[1]) or "GPS unavailable")
 end
 local function service(i)
@@ -1860,6 +1862,7 @@ House.matches=belongs
 House.dismiss=dismiss
 -- Test seam
 end
+local Threshold={}
 local function target(x,y,z)
     if homes[6] then
         if lobby(x,y,z) and distance(x,y,z,foyer)<=16 then return "up",6,foyer,"PEGASSI - ELEVATOR" end
@@ -1873,6 +1876,7 @@ local function target(x,y,z)
             if review==i then return "confirm",i,s.sign,"CONFIRM "..s[1].." / "..cash(s[5]) end
             return "review",i,s.sign,"FOR SALE / "..s[1].." / "..cash(s[5])
         elseif homes[i] and distance(x,y,z,s)<85 then
+            if distance(x,y,z,s)<14 then Threshold.prime(i) end
             local closest,limit=nil,2.3
             for _,d in ipairs(s.doors) do
                 local r=distance(x,y,z,d)
@@ -2009,7 +2013,6 @@ local function openPair(i,d,x,y,z)
 end
 -- Only measured ground-floor thresholds qualify for the optional owner crossing.
 -- The barred state and the original lock are never removed by the crossing.
-local Threshold={}
 do
     -- center, inward normal, outside and inside offsets, accepted live IDs
     local entries={
@@ -2072,6 +2075,109 @@ do
         check(Helpers.teleport_entity(p,tx,ty,tz,math.atan2(x-tx,ty-y)),"Cannot cross this threshold")
         trip={p=p,site=i,kind=kind,from={x,y,z},to={"key",tx,ty,tz},id=id,t=0}
     end
+    -- Movement axes follow the gameplay camera, not the ped's current facing.
+    -- Require both to point into the door so looking at it is never enough.
+    local moveLR,moveUD=vise.joaat("INPUT_MOVE_LR"),vise.joaat("INPUT_MOVE_UD")
+    local elapsed,nextPrime,rest=0,0,0
+    local intent,pending
+    function Threshold.clear()
+        intent,pending=nil,nil
+    end
+    function Threshold.advance(dt)
+        elapsed+=dt
+        if pending and elapsed>pending.untilTime then
+            pending=nil
+            say("Doorway still loading. Try again.")
+        end
+    end
+    function Threshold.prime(i)
+        if elapsed<nextPrime or not entries[i] then return end
+        nextPrime=elapsed+.32
+        local a=entries[i]
+        local z=sites[i].roomPoint[3]
+        for k=5,6 do
+            native("STREAMING::REQUEST_COLLISION_AT_COORD","v3->",a[1]+a[3]*a[k],a[2]+a[4]*a[k],z)
+        end
+    end
+    local function forward(p,a,sign)
+        local lr=native("PAD::GET_CONTROL_NORMAL","i32,u32->f32",0,moveLR)
+        local ud=native("PAD::GET_CONTROL_NORMAL","i32,u32->f32",0,moveUD)
+        if not finite(lr) or not finite(ud) or lr*lr+ud*ud<.25 then return false end
+        local _,_,yaw=native("CAMERA::GET_GAMEPLAY_CAM_ROT","i32->v3",2)
+        local fx,fy=native("ENTITY::GET_ENTITY_FORWARD_VECTOR","h->v3",p)
+        if not finite(yaw) or not finite(fx) or not finite(fy) then return false end
+        local x=lr*math.cos(yaw)+ud*math.sin(yaw)
+        local y=lr*math.sin(yaw)-ud*math.cos(yaw)
+        return (x*a[3]+y*a[4])*sign>.78*math.sqrt(lr*lr+ud*ud)
+            and (fx*a[3]+fy*a[4])*sign>.65
+    end
+    local function loading(msg)
+        return msg=="Wait for the right interior" or msg=="Wait for the landing to load" or msg=="Wait for the doorway to load"
+    end
+    local function attempt(i,d,p,kind,auto)
+        local ok,msg=pcall(Threshold.cross,i,d,p,kind)
+        if ok then
+            Threshold.clear()
+            rest=elapsed+1.15
+            Threshold.waitRelease=true
+            vise.log("TC Key | "..(auto and "walk assist " or "manual ")..i.." "..kind)
+            return true
+        end
+        if loading(msg) then return false end
+        Threshold.clear()
+        rest=elapsed+.7
+        if not auto then say(tostring(msg)) end
+        return false
+    end
+    function Threshold.use(i,d,p,kind)
+        local x,y,z=location()
+        pending={i=i,d=d,p=p,kind=kind,x=x,y=y,z=z,untilTime=elapsed+2.4}
+        if not attempt(i,d,p,kind,false) and pending then
+            say("Waiting for the doorway…")
+        end
+    end
+    function Threshold.assist(i,d,p,kind,x,y,z)
+        local a=entries[i]
+        local q=pending
+        if q then
+            if q.p~=p or q.i~=i or q.d~=d or q.kind~=kind or (x-q.x)^2+(y-q.y)^2+(z-q.z)^2>.36 then
+                Threshold.clear()
+                return false
+            end
+            return attempt(i,d,p,kind,false)
+        end
+        if trip or elapsed<rest or not a then intent=nil;return false end
+        local dx,dy=x-a[1],y-a[2]
+        local sign=kind=="enterHome" and 1 or -1
+        if math.abs(dx*a[4]-dy*a[3])>(a[8] and 1.05 or .76)
+            or math.abs(dx*a[3]+dy*a[4])>1.72 or not forward(p,a,sign) then
+            intent=nil;return false
+        end
+        if not intent or intent.i~=i or intent.p~=p or intent.kind~=kind or elapsed-intent.last>.27 then
+            intent={i=i,p=p,kind=kind,start=elapsed,last=elapsed}
+            return false
+        end
+        intent.last=elapsed
+        if elapsed-intent.start<.24 then return false end
+        return attempt(i,d,p,kind,true)
+    end
+    function Threshold.walkOut(i,d,p)
+        local s=sites[i]
+        local a=s.porch
+        check(a and safe(p) and House.matches(i,native("INTERIOR::GET_INTERIOR_FROM_ENTITY","h->i32",p)),"Stand inside the entrance")
+        openDoor(i,d,true)
+        local swing=native("OBJECT::_GET_DOOR_OPEN_RATIO","u64->f32",d[1])
+        check(finite(swing) and math.abs(swing)>.55 and native("OBJECT::_IS_LOCKED_DOOR","u64->b",d[1])==false,"Wait for the door to open")
+        local f=exactFloor(a[2],a[3],a[4])
+        check(f and math.abs(f+.95-a[4])<.35 and native("INTERIOR::GET_INTERIOR_FROM_COLLISION","v3->i32",a[2],a[3],f+.95)==0,"Wait for the porch to load")
+        check(clear({a[2],a[3],f+.95}),"Porch occupied")
+        N.call("TASK::TASK_GO_TO_COORD_ANY_MEANS","h,v3,f32,h,b,u32,f32->",p,a[2],a[3],f+.95,1.5,string.rep(string.char(0),16),false,0,0)
+    end
+    function Threshold.porch(i,d,p)
+        if not sites[i].porch or not keys[d[1]] or not safe(p) then return false end
+        local r=native("OBJECT::_GET_DOOR_OPEN_RATIO","u64->f32",d[1])
+        return finite(r) and math.abs(r)>.55 and House.matches(i,native("INTERIOR::GET_INTERIOR_FROM_ENTITY","h->i32",p))
+    end
     function Threshold.watch(dt)
         local a=trip
         if not a then return end
@@ -2095,8 +2201,10 @@ do
 end
 local ttl=0
 local function world(dt,paused)
+    Threshold.advance(dt)
     scanIn-=dt;quiet-=dt;ttl-=dt;retryDoor-=dt
     if paused or quiet>0 then
+        Threshold.clear()
         if paused then review=nil end
         clearInteraction()
         return
@@ -2117,19 +2225,26 @@ local function world(dt,paused)
     local p=kind and Helpers.player_ped()
     if not kind or (kind=="work" and not standing(p)) or (kind~="work" and not eligible(p)) then
         clearInteraction();review=nil
+        Threshold.clear()
         if not kind then lastDoor=nil;retryDoor=0 end
         return
     end
     if kind=="door" then
         if native("STREAMING::IS_LOAD_SCENE_ACTIVE","->b")~=false then
-            clearInteraction();lastDoor=nil;return
+            Threshold.clear();clearInteraction();lastDoor=nil;return
         end
         local action=Threshold.action(i,where,p,x,y,z)
         if action then
+            if not pressed and Threshold.assist(i,where,p,action,x,y,z) then
+                clearInteraction();quiet=.65;return
+            end
             kind=action
             label=action=="enterHome" and "USE KEY / ENTER" or "USE KEY / EXIT"
+        else
+            Threshold.clear()
+            if Threshold.porch(i,where,p) then kind="walkOut";label="WALK OUTSIDE" end
         end
-    end
+    else Threshold.clear() end
     if kind=="door" then
         clearInteraction();review=nil
         scanIn=0.12
@@ -2169,8 +2284,9 @@ local function world(dt,paused)
             review=nil
             buySite(i)
         elseif kind=="enterHome" or kind=="exitHome" then
-            Threshold.waitRelease=true
-            Threshold.cross(i,where,p,kind)
+            quiet=0;scanIn=.12
+            Threshold.use(i,where,p,kind);if Threshold.waitRelease then quiet=1.2 end
+        elseif kind=="walkOut" then Threshold.walkOut(i,where,p)
         elseif kind=="home" then House.open("root") else openFloors(kind=="down",p) end
     elseif not interaction then
         local id,err=Prompt.on(p,label,0,0,0.7)
@@ -2556,7 +2672,7 @@ sitePage=function(i)
     local s=sites[i]
     local free=ledger(homes,garage)
     local opts={{s[1],nil,kind(i)},{s.permit and "Route to lot" or "Route to entrance",function()
-        check(Nav.set_waypoint(s[2],s[3],s[4]),"GPS unavailable")
+        local dest=s.porch or s;check(Nav.set_waypoint(dest[2],dest[3],dest[4]),"GPS unavailable")
         say("GPS: "..s[1])
     end,s.permit and "Mark one clear bay within 25 m" or s[6].." parking spaces"}}
     if s.permit then
@@ -3367,11 +3483,12 @@ function Store.controls()
     return value
 end
 local function tick(dt)
-    if not N.available() then close();review=nil;if lift then lift.cancel=true end;return end
+    if not N.available() then Threshold.clear();close();review=nil;if lift then lift.cancel=true end;return end
     dt=math.clamp(tonumber(dt) or 1/30,0.001,0.25)
     Work.tick(dt)
     House.uniformTick(dt)
     Threshold.watch(dt)
+    if delivery or lift or selector or active or phone.is_open() then Threshold.clear() end
     if next(keys) then updateKeys(dt) end
     if Work.updateMenu(dt,delivery or lift or selector,phone.is_open()) then
         clearInteraction();quiet=.45;return
@@ -3474,4 +3591,4 @@ vise.on_unload(function(reason)
         if t.id then pcall(phone.app_remove,t.id) end
     end
 end)
-vise.log("TC Phone | tcat's AIO 1.0.0-rc.2 | "..#cars.." cars | "..#sites.." sites")
+vise.log("TC Phone | tcat's AIO 1.0.0-rc.3 | "..#cars.." cars | "..#sites.." sites")

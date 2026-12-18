@@ -1,4 +1,4 @@
-# tcat's AIO 1.0.0-rc.2
+# tcat's AIO 1.0.0-rc.3
 
 An unofficial GTA VI single-player phone expansion. Six apps cover homes, cars, jobs, rides, shops and personal finances. This is a release candidate for testing. VISE is the only mod runtime required. No other mods or data downloads are needed. Purchases spend actual story-mode funds. Start with a separate manual save.
 
@@ -6,18 +6,18 @@ Download the install ZIP from Releases. Read [known limitations and test notes](
 
 ## Install or update
 
-Use GTA VI Story 1.0.2.1 with VISE 0.6, Luau, phone support and the standard VISE helpers. Earlier live tests used the Windows VODKA Series X profile. This revision has been tested offline. The game, compatibility layer, runtime, other mods, and personal data are excluded.
+Use GTA VI Story 1.0.2.1 with VISE 0.6, Luau, phone support and the standard VISE helpers. The entrance tests used the Windows VODKA Series X profile with isolated saves. The game, compatibility layer, runtime, other mods, and personal data are excluded.
 
 1. Close the game and launcher. Back up the active game saves and the entire VISE scripts directory, including its hidden .data folder. Keep these backups together.
 2. Extract the ZIP. Find the existing scripts folder beside vise.ini. Copy the contents of this release's scripts folder into that folder. Merge the lib folder. Do not nest scripts inside scripts or replace your entire library.
 3. Leave the tc_ filenames unchanged. They preserve the VISE script and storage identities. Do not load two copies. If upgrading, keep your existing optional tc_catalog.png, lib/tc_photos.luau and tc_photos folder together. Fresh installs show original category illustrations.
-4. Start in free roam, open the phone and find the miniature folder named tcat's AIO. If missing, check vise.log for the tcat's AIO 1.0.0-rc.2 registration and verify the seven files against SHA256SUMS.txt. The game phone needs a free app slot.
+4. Start in free roam, open the phone and find the miniature folder named tcat's AIO. If missing, check vise.log for the tcat's AIO 1.0.0-rc.3 registration and verify the seven files against SHA256SUMS.txt. The game phone needs a free app slot.
 
 ## Using the apps
 
 Use the D-pad, A and B. Back returns to your last selection. In a sorted list, Left and Right change the order. On a listing they browse the results.
 
-- **Properties** — browse Palm & Key. Inspect access information before buying. Follow the entrance GPS and approach on foot. At an owned front door, wait for the swing or use the key prompt if offered. The Leaf Links sale point is at the driveway. Access varies with the building and story. Some listings only provide parking.
+- **Properties** — browse Palm & Key. Inspect access information before buying. Follow the entrance GPS and approach on foot. At an owned front door, keep walking directly toward the entrance. If the door stays closed, supported entrances move you a short distance across the threshold after checking the landing. You can also select Use Key. If the doorway is loading, stay near it until the prompt clears. At Hamlet Cottage you can select Walk Outside just inside the open door. The Leaf Links sale point is at the driveway. Access varies with the building and story. Some listings only provide parking.
 - **Motors** — choose a model and a garage. At a property, stand on clear pavement to mark a delivery spot. Allow room around the car. Mark a spot before enabling persistent parking. A saved reservation without a marked spot stays inactive until you mark one. Vehicles and properties are shared by both story characters.
 - **Work** — choose a shift and follow the GPS. Finish the handoffs to earn pay. Work locker manages uniforms. Longer field routes quote travel at dispatch.
 - **RydeMe** — use a four-door car with a free passenger seat. Choose a local or statewide shift.

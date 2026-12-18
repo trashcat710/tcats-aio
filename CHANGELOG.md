@@ -1,10 +1,17 @@
 # tcat's AIO
 
-## v1.0.0-rc.2
+## v1.0.0-rc.3
 
 Release candidate for GTA VI Story 1.0.2.1 with VISE 0.6. No other mod or extra download is needed.
 
-### Changes since the private test
+### Entrance changes since RC2
+
+- At eight owned front entrances, walk straight toward the doorway to enter or leave. Doors that open normally still use game movement. For a blocked panel, the mod can move you across a short, checked gap. You may notice a step in position while the panel stays closed. Use Key remains available.
+- At Capri and the other measured crossings, the mod requests collision data on approach. One press of Use Key allows up to 2.4 seconds for missing landing data. Moving away cancels the request. If it times out, wait for the area to load and try again.
+- Hamlet Cottage now routes to the porch. If walking out is awkward, use Walk Outside from inside the open front door.
+- These changes keep the same property, vehicle and save identifiers. Back up story saves and VISE data together before updating. Purchases spend story funds.
+
+### Included from RC2
 
 - Rebuilt access around the front approaches and room samples from our VISE tests at 13 residences. Automatic key requests are limited to 20 door and gate identifiers. Side and rear doors may stay locked. Eight residences have a measured Use Key crossing.
 - Mark your own clear outdoor spot in Properties before reserving a car. A previously marked spot is retained. Preset parking coordinates are gone.
@@ -26,7 +33,7 @@ Back up story saves and VISE data together. Purchases affect story funds. During
 
 - A building listing does not guarantee every interior is accessible. The Pegassi elevator remains experimental. At 10th Ave, particular camera angles have caused intermittent frame drops.
 - County travel pay and business costs are still being tuned. Long-distance traffic and real pickup times need more samples.
-- The new entrance positions, including the gate at Leaf Links, still need a live gameplay pass. Simulated clean installation, upgrade and missing-artwork tests passed. Earlier live tests supplied the route measurements. Other builds and compatibility layers are unverified.
+- Automated live tests checked entry and exit at the eight measured entrances and Hamlet on an isolated Windows VODKA session. They used simulated input, temporary ownership where needed and interior IDs. Visual transitions and secondary doors still need player feedback. RC2 covered 13 entrances, parking and two restarts. Offline clean installation, upgrade and missing-artwork tests passed. Other builds and compatibility layers are unverified.
 
 ### Reporting problems
 
