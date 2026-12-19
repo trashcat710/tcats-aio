@@ -1,8 +1,26 @@
+![tcat's AIO and the six Leonida Local apps against the Vice City skyline](.github/previews/banner.png)
+
 # tcat's AIO 1.0.0-rc.6
 
-An unofficial GTA VI single-player phone expansion. Six apps cover homes, cars, jobs, rides, shops and personal finances. This is a release candidate for testing. VISE is the only mod runtime required. No other mods or data downloads are needed. Purchases spend actual story-mode funds. Start with a separate manual save.
+**Leonida Local** adds six apps to your phone in GTA VI Story. Work a shift, pick up passengers, run a business and put your earnings toward a home or car. VISE is the only mod required.
 
-Download the install ZIP from Releases. Read [known limitations and test notes](CHANGELOG.md) before you start.
+**RC6 is a prerelease.** Purchases spend story-mode funds. Make a separate manual save and back up your saves and VISE data together.
+
+[Download the RC6 install ZIP](https://git.gtahub.st/tcat/tcats-aio/releases/download/v1.0.0-rc.6/tcats-aio-v1.0.0-rc.6.zip) · [Install or update](#install-or-update) · [Controls and tips](#using-the-apps) · [Known limitations and test notes](CHANGELOG.md)
+
+## Gallery
+
+Select a preview to see it at full size. These offline previews use sample balances and the bundled illustrations. Fonts and lighting may differ in the game.
+
+![Leonida Local phone folder with Properties, Motors, Work, RydeMe, Businesses and Money](.github/previews/01-leonida-local.png)
+
+![Palm & Key home search, listings and Capri Mansion purchase options](.github/previews/02-properties.png)
+
+![Redline vehicle inventory, price comparison and garage selection for the Pegassi Infernus](.github/previews/03-motors.png)
+
+![Daybook careers and local shifts alongside RydeMe county and statewide ride options](.github/previews/04-work-and-rydeme.png)
+
+![Main Street business prices and shift requirements alongside NestEgg savings goals and receipts](.github/previews/05-businesses-and-money.png)
 
 ## Install or update
 
