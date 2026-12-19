@@ -4,7 +4,7 @@
 
 [Installation and controls](../README.md) · [Release notes and known limitations](../CHANGELOG.md)
 
-**Prerelease** · Get the install ZIP from Releases. Back up your story saves and VISE scripts together. Purchases spend story funds.
+**Prerelease** · [Download the RC6 install ZIP](https://github.com/trashcat710/tcats-aio/releases/download/v1.0.0-rc.6/tcats-aio-v1.0.0-rc.6.zip). Back up your story saves and VISE scripts together. Purchases spend story funds.
 
 ## On your phone
 

@@ -6,11 +6,11 @@
 
 **RC6 is a prerelease.** Purchases spend story-mode funds. Make a separate manual save and back up your saves and VISE data together.
 
-[Download the RC6 install ZIP](https://git.gtahub.st/tcat/tcats-aio/releases/download/v1.0.0-rc.6/tcats-aio-v1.0.0-rc.6.zip) · [Install or update](#install-or-update) · [Controls and tips](#using-the-apps) · [Known limitations and test notes](CHANGELOG.md)
+[Download the RC6 install ZIP](https://github.com/trashcat710/tcats-aio/releases/download/v1.0.0-rc.6/tcats-aio-v1.0.0-rc.6.zip) · [Install or update](#install-or-update) · [Controls and tips](#using-the-apps) · [Known limitations and test notes](CHANGELOG.md)
 
 ## Gallery
 
-Select a preview to see it at full size. These offline previews use sample balances and the bundled illustrations. Fonts and lighting may differ in the game.
+Select a preview to see it at full size. These offline previews use sample balances and the bundled illustrations. Fonts and lighting may differ in the game. [View the individual phone screens](.github/phone-previews.md).
 
 ![Leonida Local phone folder with Properties, Motors, Work, RydeMe, Businesses and Money](.github/previews/01-leonida-local.png)
 
