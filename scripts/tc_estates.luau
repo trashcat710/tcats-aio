@@ -323,6 +323,7 @@ local function commit(edit)
     end
     for _,c in ipairs(cars) do
         local m=c[1]
+        if garage[m] and not g[m] then Bank.requireReleasedCar(m) end
         if g[m] then table.insert(rows,"C,"..g[m]..","..m) end
         record("car_"..m,garage[m],g[m],c[4])
     end
@@ -341,6 +342,7 @@ local function buySite(i)
 end
 local function releaseSite(i)
     for _,n in pairs(garage) do check(n~=i,"Move or return the cars first") end
+    Bank.requireExit(i)
     commit(function(h) h[i]=nil end)
 end
 local function assign(model,i)
@@ -373,7 +375,7 @@ local function itemIndex(set,j)
     check(type(k)=="number" and k>=0 and k<2147483648,"Nearby objects are changing")
     return k
 end
-local function nearby(bay,kind,radius,want)
+local function nearby(bay,kind,radius,want,snapshot)
     local set=native("ITEMSETS::CREATE_ITEMSET","b->i32",true)
     check(set and set>=0,"No item set")
     local ok,count,found=pcall(function()
@@ -384,7 +386,12 @@ local function nearby(bay,kind,radius,want)
             for j=0,math.min(n,24)-1 do
                 local idx=itemIndex(set,j)
                 local handle=idx and native("MISC::_GET_VEHICLE_FROM_INDEXED_ITEM","i32->h",idx)
-                if handle and N.handle_valid(handle) and string.lower(tostring(native("ENTITY::GET_ENTITY_MODEL","h->u64",handle)))==want then return n,handle end
+                local model=handle and N.handle_valid(handle) and native("ENTITY::GET_ENTITY_MODEL","h->u64",handle)
+                if snapshot then
+                    check(type(model)=="string" and model~="","Nearby traffic is changing")
+                    snapshot[handle]=true
+                end
+                if model and string.lower(tostring(model))==want then return n,handle end
             end
         end
         return n,nil
@@ -426,10 +433,10 @@ local function finish(msg)
     end
     say(msg)
 end
-local function safeParking(i,model)
+local function safeParking(i,model,reserved)
     local p=Helpers.player_ped()
-    return homes[i] and garage[model]==i and vise.storage.get(storageKey)==saved
-        and vise.storage.get("park1_"..i)==model and p and not Veh.current_vehicle()
+    return homes and homes[i] and garage[model]==i and vise.storage.get(storageKey)==saved
+        and (not reserved or vise.storage.get("park1_"..i)==model) and p and not Veh.current_vehicle()
         and native("MISC::_IS_SAVE_IN_PROGRESS","->b")==false
         and native("VISE::_IS_MISSION_ACTIVE","->b")==false
         and native("PED::IS_PED_ON_FOOT","h->b",p)==true
@@ -440,26 +447,51 @@ local function safeParking(i,model)
         and native("STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS","->b")==false
 end
 local function checkDuplicate(b,hash)
-    local n,h=nearby(b,2,60,hash)
+    local snapshot={}
+    local n,h=nearby(b,2,60,hash,snapshot)
     check(n<24 and not h,"Matching car nearby or busy area")
+    return snapshot
 end
 -- Catalog IDs are permanent keys in the garage, photos and reservations.
 local spawnNames={dominatorbu="dominatorbuggy",swampblaster="swamp",transient="willard"}
 local function vehicleHash(model)
     return string.lower(Helpers.model_hash64(spawnNames[model] or model))
 end
+-- Guard the final ledger edit, including returns from an already-open review.
+-- Do not despawn anything or infer ownership from a nearby model.
+function Bank.requireReleasedCar(model)
+    check(not delivery or delivery.model~=model,"Wait for delivery to finish")
+    check(not hold[model],"Delivery unconfirmed. Restart the game before retrying.")
+    local h=live[model]
+    if not h then return end
+    check(N.handle_valid(h),"Could not verify the delivered car")
+    local present=native("ENTITY::DOES_ENTITY_EXIST","h->b",h)
+    if present==false then return end
+    local current=present and native("ENTITY::GET_ENTITY_MODEL","h->u64",h)
+    check(type(current)=="string" and current~="","Could not verify that the car has despawned")
+    check(string.lower(current)~=vehicleHash(model),"Wait for the delivered car to despawn")
+end
+local function checkSpawn(d)
+    check(d.ped==Helpers.player_ped() and safeParking(d.site,d.model,d.reserved)
+        and homes[d.site]==d.marker,"Delivery cancelled. Check your garage and free roam.")
+    local b=d.bay
+    freeBay(b)
+    check(native("INTERIOR::GET_INTERIOR_FROM_COLLISION","v3->i32",b[1],b[2],b[3]+.8)==0,"Parking requires an outdoor bay")
+    return checkDuplicate(b,d.hash)
+end
 local function dispatch(model,overrideBay,site)
     check(not delivery,"Wait for the current delivery")
-    local b=overrideBay or homes[garage[model]]
+    local i=site or garage[model]
+    local b=overrideBay or homes[i]
     check(b and b[1],"Set an outdoor parking spot first")
     local hash=vehicleHash(model)
-    check(not exists(live[model],hash),"Your car is already in the world")
-    check(not hold[model],"Previous delivery unconfirmed. Check the bay.")
-    freeBay(b)
+    Bank.requireReleasedCar(model)
+    local d={bay=b,model=model,hash=hash,t=0,retry=0,site=i,reserved=site~=nil,
+        ped=Helpers.player_ped(),marker=homes[i]}
+    checkSpawn(d)
     check(native("STREAMING::IS_MODEL_A_VEHICLE","u64->b",hash),"Model not available on this build")
-    if site then checkDuplicate(b,hash) end
     check(pcall(N.call,"STREAMING::REQUEST_MODEL","u64->",hash),"Could not request model")
-    delivery={bay=b,model=model,hash=hash,t=0,retry=0,site=site}
+    delivery=d
     say("Delivery requested: "..byName[model][2])
 end
 local function process(dt)
@@ -472,26 +504,35 @@ local function process(dt)
     if d.t<d.retry then return end
     d.retry=d.t+0.25
     if d.sent then
-        local _,car=nearby(d.bay,2,5,d.hash)
-        if car then
+        -- The native queues creation without returning a handle. Require a
+        -- new, isolated mission vehicle centered on the just-cleared bay.
+        local b=d.bay
+        local count,car=nearby(b,2,3,d.hash)
+        if count==1 and car and not d.before[car] and exists(car,d.hash)
+            and native("ENTITY::IS_ENTITY_A_MISSION_ENTITY","h->b",car)==true then
+            local x,y,z=native("ENTITY::GET_ENTITY_COORDS","h,b->v3",car,true)
+            if not (finite(x) and finite(y) and finite(z) and (x-b[1])^2+(y-b[2])^2<1 and math.abs(z-b[3])<2) then return end
             live[d.model]=car
             hold[d.model]=nil
             finish("Delivered: "..byName[d.model][2])
         end
     elseif native("STREAMING::HAS_MODEL_LOADED","u64->b",d.hash) then
         local b=d.bay
-        if d.site then
-            if not safeParking(d.site,d.model) then finish("Parking cancelled");return end
-            check(native("INTERIOR::GET_INTERIOR_FROM_COLLISION","v3->i32",b[1],b[2],b[3]+.8)==0,"Parking requires an outdoor bay")
-            checkDuplicate(b,d.hash)
-        end
-        freeBay(b)
+        local ok,before=pcall(checkSpawn,d)
+        if not ok then finish(tostring(before));return end
         local val=native("VISE::_CREATE_VEHICLE","u64,v3,f32->i32",d.hash,b[1],b[2],b[3]+0.5,b[4])
         if val==1 then
             hold[d.model]=true
+            d.before=before
             d.sent=true
             d.t,d.retry=0,0.25
+        elseif val==nil then
+            -- A failed native read cannot prove whether the request reached the game.
+            hold[d.model]=true
+            finish("Delivery unconfirmed. Check the bay.")
         elseif val~=0 then finish("Delivery declined. Car kept in collection.") end
+    elseif d.ped~=Helpers.player_ped() or not safeParking(d.site,d.model,d.reserved) then
+        finish("Delivery cancelled. Check your garage and free roam.")
     end
 end
 
@@ -519,11 +560,24 @@ local function standing(p)
         and native("ENTITY::IS_ENTITY_IN_AIR","h->b",p)==false
         and native("CAMERA::IS_SCREEN_FADED_IN","->b")==true
 end
+-- Check the same free-roam conditions before a trip and after streaming.
+-- A failed landing may leave the player airborne, so test footing separately.
+local function liftContext(p,ledger)
+    return p and p==Helpers.player_ped() and not Veh.current_vehicle()
+        and homes and homes[6] and ledger and ledger==saved and vise.storage.get(storageKey)==ledger
+        and native("ENTITY::IS_ENTITY_DEAD","h->b",p)==false
+        and native("VISE::_IS_MISSION_ACTIVE","->b")==false
+        and native("PLAYER::GET_PLAYER_WANTED_LEVEL","h->i32",p)==0
+        and native("ANIMSCENE::_IS_CUTSCENE_PLAYING","->b")==false
+        and native("STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS","->b")==false
+        and native("CAMERA::IS_GAMEPLAY_CAM_RENDERING","->b")==true
+        and native("CAMERA::IS_SCREEN_FADED_IN","->b")==true
+end
 local function startLift(down)
     local x,y,z=location()
     local p=Helpers.player_ped()
     check(homes[6] and not delivery and not lift,"Elevator unavailable")
-    check(standing(p),"Stand on foot in free roam")
+    check(standing(p) and liftContext(p,saved),"Stand on foot in free roam")
     check((down and atTower(x,y,z)) or (not down and lobby(x,y,z)),"Use at the Pegassi lobby or apartment")
     local goal=tower
     if down then
@@ -537,7 +591,7 @@ local function startLift(down)
     end
     check(native("STREAMING::IS_LOAD_SCENE_ACTIVE","->b")==false,"Wait for streaming to finish")
     check(native("MISC::_IS_SAVE_IN_PROGRESS","->b")==false,"Wait for save to finish")
-    lift={ped=p,from={"Origin",x,y,z},goal=goal,down=down,t=0,retry=0}
+    lift={ped=p,ledger=saved,from={"Origin",x,y,z},goal=goal,down=down,t=0,retry=0}
     lift.streaming=Helpers.load_scene_start_sphere(goal[2],goal[3],goal[4],28,0)
     vise.log("TC Estate | Pegassi "..(down and "down" or "up").." stream="..tostring(lift.streaming))
     say("Checking elevator landing. Stand still.")
@@ -636,7 +690,7 @@ local function landing(l)
     end
 end
 local function returnToOrigin(l)
-    if l.ped==Helpers.player_ped() and not Veh.current_vehicle() then
+    if liftContext(l.ped,l.ledger) and native("MISC::_IS_SAVE_IN_PROGRESS","->b")==false then
         return Helpers.teleport_entity(l.ped,l.from[2],l.from[3],l.from[4])
     end
     return false
@@ -644,8 +698,8 @@ end
 local function stepLift(dt)
     local l=lift
     l.t+=dt
+    if not liftContext(l.ped,l.ledger) then endLift("Elevator cancelled");return end
     local x,y,z=location()
-    if l.ped~=Helpers.player_ped() or Veh.current_vehicle() then endLift("Elevator cancelled");return end
     if l.to then
         local good=distance(x,y,z,l.to)<2.5 and standing(l.ped)
             and (l.down or native("INTERIOR::GET_INTERIOR_FROM_ENTITY","h->i32",l.ped)==l.pin)
@@ -661,6 +715,7 @@ local function stepLift(dt)
     l.retry=l.t+0.16
     local dst=landing(l)
     if not dst then return end
+    if not liftContext(l.ped,l.ledger) or not standing(l.ped) then endLift("Elevator cancelled");return end
     if native("MISC::_IS_SAVE_IN_PROGRESS","->b")~=false then l.reason="save in progress";return end
     if not l.down then
         local mark=string.format("%.4f,%.4f,%.4f",l.from[2],l.from[3],l.from[4])
@@ -712,7 +767,7 @@ local function updateFloors(dt)
     local s=selector
     s.age+=dt
     local ok,x,y,z=Nav.player_coords()
-    if not ok or not homes[6] or s.age>30 or not eligible(s.ped) or vise.gameui.phone.is_open()
+    if not ok or s.age>30 or not liftContext(s.ped,saved) or not standing(s.ped) or vise.gameui.phone.is_open()
         or (s.down and not atTower(x,y,z)) or (not s.down and not lobby(x,y,z)) then
         dismissFloors()
         return
@@ -1036,11 +1091,17 @@ local function releaseOutfit(c)
  if c then native("MISC::_RELEASE_OUTFIT_COLLECTION","i32->",c) end
 end
 local function items(c)
- local a={}
+ local a,seen={},{}
  for i=0,95 do
     local id=native("VISE::_GET_OUTFIT_COLLECTION_ITEM","i32,i32->u64",c,i)
-    if not id or id=="0x0000000000000000" then table.sort(a);return table.concat(a,",") end
-    table.insert(a,string.lower(id))
+    -- Only the explicit zero ID ends a collection. A failed native read
+    -- must never turn a prefix into a valid wardrobe slot or shift backup.
+    if id=="0x0000000000000000" then table.sort(a);return table.concat(a,",") end
+    if type(id)~="string" or #id~=18 or not id:match("^0x%x+$") then return nil end
+    id=string.lower(id)
+    if seen[id] then return nil end
+    seen[id]=true
+    table.insert(a,id)
  end
  return nil
 end
@@ -1252,7 +1313,11 @@ local function dressTick(dt)
             undressJob("Restore your off-duty look before switching again");return
         end
     end
-    if same and j.clear then vise.storage.set(j.clear,"off") end
+    if same and j.clear and vise.storage.get(j.clear)==j.expected then
+        if not vise.storage.set(j.clear,"off") or vise.storage.get(j.clear)~="off" then
+            undressJob("Off-duty recovery will retry");return
+        end
+    end
     log("look "..j.index.." verified="..tostring(same))
     undressJob(same and ("Wearing look "..j.index) or "Could not verify outfit")
     return
@@ -1268,7 +1333,8 @@ end
 -- The job token lasts through all three tickets. Save an exact recovery pair
 -- before a change, and leave subsequent outfit edits by the player alone.
 do
-local token,worn,recheck
+local token,worn,checkedRoot
+local recovering={}
 local timer=0
 local function save(k,value)
  return vise.storage.set(k,value) and vise.storage.get(k)==value
@@ -1287,52 +1353,66 @@ local function auto(dt)
             j.wait=(j.wait or 0)+dt
             if j.wait>12 or j.r.p~=Helpers.player_ped() then
                 log("deferred uniform "..j.index)
-                undressJob();token=nil;recheck=nil
+                undressJob();token=nil;checkedRoot=nil
             end
         else dressTick(dt) end
     end
     return
  end
- if session==token and (session or not worn and recheck) then return end
  timer-=dt
  if timer>0 then return end
  timer=.35
  local p=Helpers.player_ped()
- if not p or not lockerReady(p) then return end
+ if not p then return end
  local owner=Bank.owner()
  if not owner then return end
  local root="crew1_"..owner.."_"..outfitKey({p=p},1)
- if worn and root~=worn then worn=nil;token=nil;recheck=nil end
+ -- Scope the fast path to the current owner and ped model. A switch must
+ -- revisit the other character's pending record even when both are off duty.
+ if root==checkedRoot and session==token and (session or not worn) then return end
+ if not lockerReady(p) then return end
+ if root~=checkedRoot then worn=nil;token=nil;checkedRoot=nil end
  local old,tag,pending=root.."_old",root.."_worn",root.."_auto"
- if not recheck or worn then
-    recheck=true
+ if not checkedRoot or worn then
     local previous=vise.storage.get(old)
     local expected=vise.storage.get(pending)
     if expected and #expected>=180 and previous then
         local now=snapshot(p)
         if not now or #now<180 then return end
-        if now==expected and previous~=now then
-            apply(p,owner,old,"off duty",previous,tag,true)
-            log("restoring duty outfit")
+        if recovering[root]==expected and now~=previous and now~=expected then
+            -- The host applied a different outfit while restoring. Leave the
+            -- backup alone until the player chooses Change back in Work.
+            timer=3;return
         end
-        if not dressing then save(pending,"off") end
+        if now==expected and previous~=now then
+            -- Keep the pair intact until dressTick verifies the exact look.
+            -- An interrupted request returns here before another shift can start.
+            checkedRoot=nil;token=nil;worn=nil
+            apply(p,owner,old,"off duty",previous,tag,true)
+            recovering[root]=expected
+            dressing.clear=pending;dressing.expected=expected
+            log("restoring duty outfit")
+            return
+        end
+        -- Already restored, or the player deliberately changed clothes.
+        check(save(pending,"off"),"Off-duty recovery pending")
     end
-    worn=nil;token=nil
-    if dressing then dressing.clear=pending;return end
+    recovering[root]=nil;worn=nil;token=nil;checkedRoot=root
  end
  if not role or not session or owner~=id then return end
- token=session
  local kit=root.."_job_"..role
  local mode=vise.storage.get(kit.."_mode")
- if mode=="off" then return end
+ if mode=="off" then token=session;return end
  local before=snapshot(p)
  check(before and #before>=180 and #before<=1824,"Incomplete outfit")
  local personal=mode~="issued" and vise.storage.get(kit)
  local raw=personal or buildKit(p,role,before)
- if not raw or raw==before then return end
- check(save(old,before) and save(pending,raw),"Uniform backup unavailable")
- worn=root
+ if not raw or raw==before then token=session;return end
+ -- Stage and read back the collection before replacing either record.
+ -- dressTick applies it on a later tick, after both writes are verified.
  apply(p,id,pending,role,raw,tag,false)
+ check(save(old,before) and save(pending,raw),"Uniform backup unavailable")
+ token=session;worn=root
  log("auto uniform "..role..(personal and " saved" or " issued"))
 end
 function House.uniformTick(dt)
@@ -1469,6 +1549,7 @@ local function retire(a)
 end
 local function placePet(r,k,x,y,z)
     check(authorized(r) and animals[k] and not arrival and not pet,"Pet busy")
+    check(not r.petUnconfirmed,"Leave and return before trying another pet")
     local hash=animals[k][2]
     check(native("STREAMING::IS_MODEL_VALID","u64->b",hash)==true,"Pet unavailable")
     check(pcall(N.call,"STREAMING::REQUEST_MODEL","u64->",hash),"Cannot load pet")
@@ -1486,6 +1567,7 @@ local function retryPet(a)
     r.petRetries=(r.petRetries or 0)+1
     if r.petRetries<=3 then
         r.checkedPet=false
+        r.petRetryWait=.5*r.petRetries
         log("retry saved pet "..r.petRetries)
     end
 end
@@ -1494,14 +1576,18 @@ local function petTick(dt)
     local a=arrival
     if not a then return end
     a.t+=dt
-    if a.t>9 then endArrival("timeout");return end
+    if a.t>9 then
+        if not a.sent then retryPet(a) else a.r.petUnconfirmed=true end
+        endArrival("timeout");return
+    end
     if not a.sent then
         if not authorized(a.r) then retryPet(a);endArrival("cancelled");return end
         if not native("STREAMING::HAS_MODEL_LOADED","u64->b",a.hash) then return end
         local h,ok=scanPed(a,6)
-        if h or not ok then endArrival("area busy");return end
+        if h or not ok then retryPet(a);endArrival("area busy");return end
         local code=native("VISE::_CREATE_PED","u64,v3,f32->i32",a.hash,a.x,a.y,a.z,0)
         log("pet queued "..a.k.." result="..tostring(code))
+        if code==nil then a.r.petUnconfirmed=true end
         if code~=1 then endArrival("refused");return end
         a.sent=true;return
     end
@@ -1536,15 +1622,17 @@ local function adopt(r,k)
     r.checkedPet=true
 end
 local function welcome(r)
-    if r.checkedPet or arrival or pet then return end
+    if r.checkedPet or arrival or pet or r.petUnconfirmed or (r.petRetryWait or 0)>0 then return end
     r.checkedPet=true
     local raw=vise.storage.get("pet1_"..r.i)
     if not raw or raw=="" then return end
     local a=string.split(raw,",")
     local k,x,y,z=tonumber(a[1]),tonumber(a[2]),tonumber(a[3]),tonumber(a[4])
-    if not animals[k] or not finite(x) or not finite(y) or not finite(z) or not fits(r,{13,x,y,z}) then return end
+    if not animals[k] or not finite(x) or not finite(y) or not finite(z) then return end
+    if not fits(r,{13,x,y,z}) then retryPet({r=r});return end
     local f=exactFloor(x,y,z)
-    if f and math.abs(f+.36-z)<.25 then placePet(r,k,x,y,z) end
+    if not f or math.abs(f+.36-z)>=.25 then retryPet({r=r});return end
+    placePet(r,k,x,y,z)
 end
 
 -- Optional driveway model restoration. A manual bay always takes priority.
@@ -1572,7 +1660,7 @@ local function parkTick(dt)
         local model=vise.storage.get("park1_"..i)
         if not model or garage[model]~=i or not byName[model] or hold[model] then continue end
         local hash=vehicleHash(model)
-        if exists(live[model],hash) or not safeParking(i,model) then continue end
+        if exists(live[model],hash) or not safeParking(i,model,true) then continue end
         local floor=exactFloor(b[1],b[2],b[3])
         if not floor or native("INTERIOR::GET_INTERIOR_FROM_COLLISION","v3->i32",b[1],b[2],floor+.8)~=0 then continue end
         local dest={b[1],b[2],floor,b[4]}
@@ -1622,7 +1710,11 @@ local function options(r,page,n)
         local k=tonumber((vise.storage.get("pet1_"..r.i) or ""):match("^(%d+),"))
         if animals[k] then
             add(animals[k][1]..(pet and "   /   at home" or "   /   away"),done,false)
-            if not pet then add("Try bringing pet home",function() r.checkedPet=nil;welcome(r) end) end
+            if not pet and not r.petUnconfirmed then
+                add("Try bringing pet home",function()
+                    r.petRetries=nil;r.petRetryWait=nil;r.checkedPet=nil;welcome(r)
+                end)
+            end
             add("Rehome pet",gotoPage("rehome"))
         else
             for id,v in ipairs(animals) do add("Adopt "..v[1],function() adopt(r,id) end) end
@@ -1794,6 +1886,10 @@ local function readyForRestore(r)
 end
 function House.tick(dt,paused)
     if room and not room.settled then room.age+=dt end
+    if room and room.petRetryWait then
+        room.petRetryWait-=dt
+        if room.petRetryWait<=0 then room.petRetryWait=nil end
+    end
     if job then progress(dt) end
     scan-=dt
     if scan<=0 then
@@ -1866,6 +1962,17 @@ function House.shutdown()
 end
 House.matches=belongs
 House.dismiss=dismiss
+-- Ownership supplies the only assisted exit at some addresses. Check the
+-- player's current position again when confirming, even if the menu is old.
+function Bank.requireExit(i)
+    if i==6 then
+        check(not atTower(location()),"Return to lobby first")
+    elseif sites[i].roomPoint and inside(i,location()) then
+        local p=Helpers.player_ped()
+        check(p and native("INTERIOR::GET_INTERIOR_FROM_ENTITY","h->i32",p)==0,
+            "Step outside before releasing this property")
+    end
+end
 -- Test seam
 end
 local Threshold={}
@@ -2749,7 +2856,6 @@ sitePage=function(i)
             Bank.returnRow(opts,"site_"..i,s.permit and "Release permit" or "Release property",function()
                 local amount=Bank.refund("site_"..i)
                 ask(amount>0 and "Refund "..cash(amount) or "Release without refund",function()
-                    check(i~=6 or not atTower(location()),"Return to lobby first")
                     releaseSite(i)
                 end,s[1],amount)
             end,"Empty garage required")
@@ -3012,7 +3118,7 @@ do
                 target.open()
             end,cash(target.price).." / "..banner.note})
         elseif key~="" then
-            banner.note="Listing unavailable"
+            banner.note=key:match("^biz_") and "Shop record needs review" or "Listing unavailable"
         else
             table.insert(list,{"Choose a goal",function()
                 verify(id)
@@ -3024,16 +3130,22 @@ do
         end
         table.insert(list,{"Recorded income",function() income(m) end,
             cash(m.total)..(m.missing>0 and " / Incomplete records" or " / Before expenses")})
+        local partial=#m.unavailable>0 and " / Incomplete records"
         table.insert(list,{"Business safes",function()
             verify(id)
             local a={}
-            for _,r in ipairs(Work.moneySummary(id).shops) do
+            local summary=Work.moneySummary(id)
+            for _,r in ipairs(summary.shops) do
                 local b=Work.goalBusiness(id,r.i)
-                table.insert(a,{b.name,function() verify(id);b.open() end,cash(r.safe).." / Collect at counter"})
+                if b then table.insert(a,{b.name,function() verify(id);b.open() end,cash(r.safe).." / Collect at counter"})
+                else table.insert(a,{r.track.company,nil,"Record needs review"}) end
+            end
+            for _,name in ipairs(summary.unavailable) do
+                table.insert(a,{name,nil,"Record needs review"})
             end
             if #a==0 then table.insert(a,{"No businesses yet",nil,"Visit Work / Businesses"}) end
             show(a,"Business safes")
-        end,cash(m.safe).." / Outside BuckMe"})
+        end,cash(m.safe)..(partial or " / Outside BuckMe")})
         local house,vehicle=0,0
         for k,r in pairs(Bank.receipts) do
             if r.owner==id then
@@ -3041,9 +3153,9 @@ do
             end
         end
         table.insert(list,{"Purchase receipts",function()
-            show({{"Properties",nil,cash(house)},{"Motors",nil,cash(vehicle)},{"Businesses",nil,cash(m.fees)},
+            show({{"Properties",nil,cash(house)},{"Motors",nil,cash(vehicle)},{"Businesses",nil,cash(m.fees)..(partial or "")},
                 {"Current holdings only",nil,"Excludes upgrades and legacy assets"}},"Purchase receipts")
-        end,cash(house+vehicle+m.fees).." / This character"})
+        end,cash(house+vehicle+m.fees)..(partial or " / This character")})
         local log=Bank.activity(id)
         local gap=target and not target.owned and math.max(0,target.price-balance) or 0
         table.insert(list,{"Recent activity",function() activity(id,log) end,
@@ -3102,7 +3214,7 @@ end
 -- The display belongs to the handset. No app draw calls in the HUD callback.
 do
     local D=require("ui_kit_draw")
-    local screen
+    local screen,pendingCleanup
     local white={255,255,255,1}
     local function time()
         local h=native("CLOCK::GET_CLOCK_HOURS","->i32")
@@ -3406,47 +3518,67 @@ do
         return native("GRAPHICS::_UPDATE_RENDER_TARGET_ON_ENTITY","h,i32,i32->i32",h,0,id)
     end
     function Store.release()
-        Store.waited=0
-        local s=screen
-        if not s or not N.available() then return end
-        -- In this build the query can still report the original ID after an override.
-        if s.bound and exists(s.h,s.hash) then
-            local id=target(s.h)
-            if id==nil then return end
-            if id==s.original or id==s.id then
-                if bind(s.h,s.original)~=1 then return end
+        -- Keep a failed restore separate from the live screen. Never free a
+        -- render target which the old phone could still be displaying.
+        if screen then pendingCleanup=screen;screen=nil end
+        local s=pendingCleanup
+        if not s then Store.waited=0;return true end
+        if not N.available() then return false end
+        if s.bound and N.handle_valid(s.h) then
+            local alive=native("ENTITY::DOES_ENTITY_EXIST","h->b",s.h)
+            if alive==nil then return false end
+            if alive then
+                local model=native("ENTITY::GET_ENTITY_MODEL","h->u64",s.h)
+                if type(model)~="string" then return false end
+                if model:lower()==s.hash then
+                    -- This host can still report the original ID after an override.
+                    local id=target(s.h)
+                    if not id or id<=0 then return false end
+                    if (id==s.original or id==s.id) and bind(s.h,s.original)~=1 then return false end
+                end
             end
         end
         N.call("GRAPHICS::_DEALLOCATE_RENDER_TARGET","i32->",s.id)
-        screen=nil
+        pendingCleanup=nil
+        Store.waited=0
         vise.log("TC Phone | released "..s.id.." original "..s.original)
+        return true
+    end
+    function Store.inputReady()
+        -- Input runs before presentation. Check the current handset on each
+        -- leading edge so an unseen button cannot trigger an order.
+        local s=screen
+        if not s or not s.bound or (s.gap or 0)>0 or (s.empty or 0)>0 or s.list~=rows
+            or s.selected~=active.selected or s.saved~=rows.saved then return false end
+        local h,hash=handset()
+        return h==s.h and hash==s.hash
+    end
+    local function waitForPhone()
+        Store.waited=(Store.waited or 0)+1
+        check(Store.waited<18,"Phone display unavailable")
     end
     function Store.present(dt)
         if not active or not phoneVisible then
-            if screen then Store.release() end
+            if screen or pendingCleanup then Store.release() end
             return
         end
         local h,hash=handset()
-        -- A one-tick attachment gap is common when changing hands. Keep the
-        -- last complete phone image bound while the same handset is in use.
+        -- Keep the last complete image through short hand changes, with input paused.
         if screen and not h then
             screen.gap=(screen.gap or 0)+1
             if screen.gap<=2 then return end
         end
-        if screen and h~=screen.h then Store.release() end
-        if screen then screen.gap=0 end
-        if not h or (screen and screen.h~=h) then
-            Store.waited=(Store.waited or 0)+1
-            check(Store.waited<=18,"Phone display unavailable")
-            return
+        if pendingCleanup or (screen and (h~=screen.h or hash~=screen.hash)) then
+            if not Store.release() then waitForPhone();return end
         end
+        if not h then waitForPhone();return end
+        if screen then screen.gap=0 end
         if not screen then
             local old=target(h)
             check(old and old>0,"Phone display is busy")
             local id=native("GRAPHICS::_ALLOCATE_RENDER_TARGET","i32,i32,i32,b->i32",690,1206,28,false)
             check(id and id>0 and id~=old,"Phone display unavailable")
             screen={h=h,hash=hash,id=id,original=old,timer=0,retry=2,age=0}
-            Store.waited=0
         end
         local s=screen
         -- The initial bind can precede the graphics upload. Refresh twice after it settles.
@@ -3488,6 +3620,7 @@ do
         -- have rebound its wallpaper during the select/back animation.
         if not s.bound or transition then
             check(bind(h,s.id)==1,"Could not display phone page")
+            Store.waited=0
         end
         if not s.bound then
             s.bound=true
@@ -3588,7 +3721,7 @@ local function tick(dt)
         local before=initial and vise.stats and vise.stats()
         local pressed=Store.controls()
         if before then vise.log("TC Phone | input elapsed="..tostring(vise.stats().uptime_ms-before.uptime_ms).."ms") end
-        local action=prior==0 and pressed or 0
+        local action=prior==0 and pressed~=0 and Store.inputReady() and pressed or 0
         prior=pressed
         if action>0 and pendingOpen==nil and not rows.inputSeen then
             rows.inputSeen=true;vise.log("TC Phone | menu action "..action.." / "..tostring(rows.title))
@@ -3641,4 +3774,4 @@ vise.on_unload(function(reason)
         if t.id then pcall(phone.app_remove,t.id) end
     end
 end)
-vise.log("TC Phone | "..phoneName.." 1.0.0-rc.5 | "..#cars.." cars | "..#sites.." sites")
+vise.log("TC Phone | "..phoneName.." 1.0.0-rc.6 | "..#cars.." cars | "..#sites.." sites")

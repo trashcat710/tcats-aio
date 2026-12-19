@@ -69,6 +69,12 @@ local function read(id,index)
     return {key=key,raw=raw,id=id,i=index,n=v[1],total=v[2],fee=v[3],staff=v[4],
         safe=v[5],seconds=v[6],collected=v[7],track=t,stock=v[8],eta=v[9],space=v[10],gear=v[11],vault=v[12]}
 end
+-- Only overview pages may skip a damaged or unresolved shop. Every action
+-- still uses a strict read or compares its exact original ledger.
+local function overview(id,index)
+    local ok,r=pcall(read,id,index)
+    if ok then return r end
+end
 local function encode(r)
     return table.concat({"w3",r.n,r.total,r.fee,r.staff,r.safe,r.seconds,r.collected,
         r.stock,r.eta,r.space,r.gear,r.vault},",")
@@ -1421,8 +1427,10 @@ function Work.new(env)
     end
     local function stop()
         dismiss()
-        api.endField(active)
-        if active and active.ryde then api.releaseRide(active,false) end
+        if not (active and active.payout) then
+            api.endField(active)
+            if active and active.ryde then api.releaseRide(active,false) end
+        end
         if flow:is_running() then flow:abort("Shift ended") end
         clearRoute()
         active=nil
@@ -2242,6 +2250,10 @@ function Work.new(env)
     end
     function api.ryde(replace)
         local a=active
+        if a and a.payout then
+            page({{"Back",function() end,"Saving / "..env.cash(a.payout.amount).." pay pending"}},"Job complete")
+            return
+        end
         if a then
             if not a.ryde then
                 page({{"Back",function() end,"End your current job in Work first"}},"On duty")
@@ -2372,22 +2384,42 @@ function Work.new(env)
     local function tip(a)
         return math.floor(a.fare*({0,0,.05,.12,.25})[a.score]+.5)
     end
+    -- A verified completion releases the scene immediately. Keep only one
+    -- unpaid result while the game saves. Retire it before the first wallet
+    -- attempt so an uncertain result can never be sent a second time.
+    local function releasePayout(a)
+        local p,r=a.payout,a.r
+        check(a==active and flow:is_running() and env.ped()==a.driver and free()
+            and Bank.owner()==r.id and call("ENTITY::IS_ENTITY_DEAD","h->b",a.driver)==false,
+            "Payment interrupted / no transfer")
+        if call("MISC::_IS_SAVE_IN_PROGRESS","->b")~=false then return end
+        env.refresh()
+        valid(r)
+        active=nil
+        a.payout=nil
+        flow:complete(p.amount)
+        Bank.settle(p.raw,p.amount,r.key,r.raw,p.label,a)
+        env.refresh()
+        p.confirm()
+    end
+    local function completeJob(a,amount,raw,label,confirm)
+        if a.ryde then api.releaseRide(a,true) else dismiss();api.endField(a) end
+        clearRoute()
+        a.payout={amount=amount,raw=raw,label=label,confirm=confirm}
+        a.elapsed=0
+        releasePayout(a)
+    end
     local function finishRide(a)
         local r=a.r
         local extra=tip(a)
         local due=a.fare+extra
-        active=nil
-        flow:complete(due)
-        api.releaseRide(a,true)
-        env.refresh()
-        valid(r)
         check(Bank.valid(r.total+due),"Driver earnings limit")
         local raw=table.concat({"r1",r.n+1,r.sum+a.score,r.total+due,r.tips+extra},",")
-        Bank.settle(raw,due,r.key,r.raw,"RydeMe",a)
-        env.refresh()
-        local result=a.score.."/5  /  "..env.cash(a.fare).." fare + "..env.cash(extra).." tip"
-        say("RydeMe  "..result..". Save your game.")
-        vise.log("TC Ryde | paid "..due.." "..result.." metres="..math.floor(a.metres).." direct="..math.floor(a.direct).." cap="..math.floor(a.cap or a.direct).." onboard="..math.floor(a.inCar))
+        completeJob(a,due,raw,"RydeMe",function()
+            local result=a.score.."/5  /  "..env.cash(a.fare).." fare + "..env.cash(extra).." tip"
+            say("RydeMe  "..result..". Save your game.")
+            vise.log("TC Ryde | paid "..due.." "..result.." metres="..math.floor(a.metres).." direct="..math.floor(a.direct).." cap="..math.floor(a.cap or a.direct).." onboard="..math.floor(a.inCar))
+        end)
     end
     local function grade(a,speed,x,y,dt)
         local ds=math.sqrt((x-a.lastX)^2+(y-a.lastY)^2)
@@ -2499,7 +2531,6 @@ function Work.new(env)
             if inSeat or call("PED::IS_PED_ON_FOOT","h->b",a.h)~=true then return end
             local u,b,c=call("ENTITY::GET_ENTITY_COORDS","h,b->v3",a.h,true)
             check(u and range(u,b,a.to)<21 and math.abs(c-a.to[4])<4,"Passenger missed drop-off")
-            if call("MISC::_IS_SAVE_IN_PROGRESS","->b")~=false then return end
             finishRide(a)
         end
     end
@@ -2510,6 +2541,11 @@ function Work.new(env)
             return
         end
         local a=active
+        if a and a.payout then
+            local w,h=ui.viewport_size()
+            ui.draw_text(math.floor(w*.045),math.floor(h*.17),"Saving / "..env.cash(a.payout.amount).." pay pending",1,1,1,1)
+            return
+        end
         if a and a.night then api.nightHUD(ui,a);return end
         if a and a.job and not panel then
             local w,h=ui.viewport_size()
@@ -2882,19 +2918,17 @@ function Work.new(env)
         valid(r)
         local amount=a.base+earnedTips(a,hits)
         check(Bank.valid(r.total+amount),"Record full")
-        dismiss();api.endField(a);active=nil
-        flow:complete(amount)
-        env.refresh();valid(r)
-        Bank.settle(table.concat({"s1",r.n+1,r.total+amount,r.perfect+(hits==a.count and 1 or 0)},","),amount,r.key,r.raw,(c.name or c.site[1]).." / "..a.mode,a)
-        env.refresh()
-        vise.log("TC Night | paid "..c.id.." "..a.mode.." hits="..hits.." total="..amount)
-        local msg=(c.name or c.site[1]).." / BuckMe +"..env.cash(amount)
-        if a.mode=="stage" and hits>=9 and math.random(1,100)<=requestChance(hits) then
-            offer={c=c,id=r.id,left=120,extra=c.privateTip}
-            msg=msg.." / Private request in Work > After hours (2 min)"
-            vise.log("TC Night | private request "..c.id)
-        end
-        say(msg)
+        local raw=table.concat({"s1",r.n+1,r.total+amount,r.perfect+(hits==a.count and 1 or 0)},",")
+        completeJob(a,amount,raw,(c.name or c.site[1]).." / "..a.mode,function()
+            vise.log("TC Night | paid "..c.id.." "..a.mode.." hits="..hits.." total="..amount)
+            local msg=(c.name or c.site[1]).." / BuckMe +"..env.cash(amount)
+            if a.mode=="stage" and hits>=9 and math.random(1,100)<=requestChance(hits) then
+                offer={c=c,id=r.id,left=120,extra=c.privateTip}
+                msg=msg.." / Private request in Work > After hours (2 min)"
+                vise.log("TC Night | private request "..c.id)
+            end
+            say(msg)
+        end)
     end
     local function liveGuest(a)
         local n=a.person
@@ -3114,6 +3148,15 @@ function Work.new(env)
         tracker:tick()
         flow:tick(dt)
         local a=active
+        if a.payout then
+            a.elapsed+=dt
+            if a.elapsed>=.2 then
+                a.elapsed=0
+                local ok,why=pcall(releasePayout,a)
+                if not ok then stop();say(tostring(why)) end
+            end
+            return
+        end
         measure(a,dt)
         a.elapsed+=dt
         if a.night then
@@ -3163,6 +3206,7 @@ function Work.new(env)
     end
     function api.target(x,y,z)
         local a=active
+        if a and a.payout then return end
         if a and a.night then return api.nightTarget(a,x,y,z) end
         if a and a.ryde then return end
         if not a then
@@ -3216,6 +3260,14 @@ function Work.new(env)
         env.refresh()
         valid(r)
         Bank.ready()
+        -- Persist eligible time against the matching pre-handoff inventory.
+        -- Re-read before changing stock or wages so an immediate story save
+        -- cannot drop the remainder of the last payroll interval.
+        if owner==r.id and source[r.i]==r.raw and (carried[r.i] or 0)>=1 then
+            accrue(r.id,r.i,0,true)
+            r=read(r.id,r.i)
+            valid(r)
+        end
         local nextRecord=table.clone(r)
         if a.freight then
             if a.invoice then
@@ -3513,7 +3565,8 @@ function Work.new(env)
     end
     function api.goalBusiness(id,i)
         if not tracks[i] then return end
-        local r=read(id,i)
+        local r=overview(id,i)
+        if not r then return end
         return {name=r.track.company,price=r.track.cost,owned=r.fee>0,
             note=r.n<REQUIRED and (REQUIRED-r.n)..(r.n==REQUIRED-1 and " shift left" or " shifts left") or "Buy at counter",
             open=function() business(read(id,i)) end}
@@ -3521,7 +3574,7 @@ function Work.new(env)
     -- Snapshot only on page entry. Never run ledger scans in the draw callback.
     function api.moneySummary(id)
         check(id and id==Bank.account,"Account changed")
-        local m={total=0,safe=0,fees=0,groups={},shops={},missing=0}
+        local m={total=0,safe=0,fees=0,groups={},shops={},unavailable={},missing=0}
         local function add(category,label,r)
             local g=m.groups[#m.groups]
             if not g or g.name~=category then
@@ -3539,9 +3592,10 @@ function Work.new(env)
             table.insert(g.items,{label,nil,env.cash(r.total)..(r.n and " / "..r.n.." completed" or " collected")})
         end
         for i,t in ipairs(tracks) do
-            local r=read(id,i)
+            local r=overview(id,i)
             add("Career routes",t.job,r)
-            if r.fee>0 then
+            if not r then table.insert(m.unavailable,t.company)
+            elseif r.fee>0 then
                 m.safe+=r.safe
                 m.fees+=r.fee
                 table.insert(m.shops,r)
@@ -3581,14 +3635,16 @@ function Work.new(env)
         check(id and id==Bank.account,"Account changed")
         local companies={}
         for i,t in ipairs(tracks) do
-            local r=read(id,i)
-            table.insert(companies,{t.company,function() business(r) end,
-                r.fee>0 and "Owned" or (env.cash(t.cost).." / "..(r.n>=REQUIRED and "Eligible" or r.n.." of "..REQUIRED.." shifts"))})
+            local r=overview(id,i)
+            if not r then table.insert(companies,{t.company,nil,"Record needs review"})
+            else table.insert(companies,{t.company,function() business(r) end,
+                r.fee>0 and "Owned" or (env.cash(t.cost).." / "..(r.n>=REQUIRED and "Eligible" or r.n.." of "..REQUIRED.." shifts"))}) end
         end
         table.insert(companies,{"Back",function() end})
         page(companies,"Businesses")
     end
     function api.open()
+        if active and active.payout then api.ryde();return end
         if active and active.night then api.nightMenu(active);return end
         if active and active.ryde then api.ryde();return end
         local id=Bank.account
@@ -3614,9 +3670,12 @@ function Work.new(env)
         check(id,"BuckMe unavailable. Try in free roam.")
         local list={}
         for i,t in ipairs(tracks) do
-            local r=read(id,i)
-            local grade=tier(r.n)
-            table.insert(list,{t.job,function() jobs(r) end,grade.." / "..r.n..(r.n==1 and " shift / " or " shifts / ")..env.cash(r.total).." earned"})
+            local r=overview(id,i)
+            if not r then table.insert(list,{t.job,nil,t.company.." / Record needs review"})
+            else
+                local grade=tier(r.n)
+                table.insert(list,{t.job,function() jobs(r) end,grade.." / "..r.n..(r.n==1 and " shift / " or " shifts / ")..env.cash(r.total).." earned"})
+            end
         end
         table.insert(list,{"Businesses",function() api.businessList(id) end,"Run your own service"})
         table.insert(list,{"Local shifts",function() listings(id) end,"Paid work / Three tickets per shift"})
@@ -3630,6 +3689,7 @@ function Work.new(env)
         page(list,"Careers")
     end
     function api.uniformRole()
+        if active and active.payout then return end
         if active and active.night then
             if active.onSite then return "dance",active.r.id,active end
             return

@@ -1,5 +1,18 @@
 # tcat's AIO
 
+## v1.0.0-rc.6
+
+Back up your story saves and VISE scripts together, including the hidden .data folder. Purchases spend story funds. Keep the original filenames and storage keys. This update requires VISE and its standard helpers. The separate Progression, Ranks, Speedometer and Bank plugins are outside this release.
+
+- Motors checks the driver, bay and surrounding traffic before creating a vehicle. It verifies the vehicle at the marker and refuses returns while a delivery is active or unresolved.
+- Properties checks interior access before releasing a home and checks both ends of an elevator trip. Pets can retry a missing floor while the scene loads.
+- Wardrobe keeps a saved look through incomplete reads. Each character gets an independent uniform recovery check.
+- Phone actions wait for the visible screen. A failed handoff has a timeout.
+- Work and RydeMe retain confirmed completions while a story save temporarily blocks payment. They never retry an uncertain credit.
+- A shop payment that needs review stays locked. The other records remain accessible. Business deliveries preserve elapsed trading time through the next save.
+
+See the earlier notes for known entrance limitations. Report any stuck payment with the name of the app, character and action. Do not share saves or personal data publicly.
+
 ## v1.0.0-rc.5
 
 The phone folder, launcher label and notifications now say **Leonida Local**. The repository and release archives retain the name **tcat's AIO**. The new artwork is included. Copy both the script and the texture when upgrading.
